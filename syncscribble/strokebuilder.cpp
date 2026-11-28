@@ -85,11 +85,20 @@ bool StrokeBuilder::detectSnappedShape(Timestamp now)
     double avgRightX  = (corners[1].x + corners[2].x) * 0.5;
     double avgTopY    = (corners[0].y + corners[1].y) * 0.5;
     double avgBottomY = (corners[2].y + corners[3].y) * 0.5;
+    double w = avgRightX - avgLeftX;
+    double h = avgBottomY - avgTopY;
+    double cx = (avgLeftX + avgRightX) * 0.5;
+    double cy = (avgTopY + avgBottomY) * 0.5;
+    if(w > 0 && h > 0 && std::max(w, h) / std::min(w, h) <= 1.15) {
+      double halfSide = 0.25 * (w + h);
+      avgLeftX   = cx - halfSide;
+      avgRightX  = cx + halfSide;
+      avgTopY    = cy - halfSide;
+      avgBottomY = cy + halfSide;
+    }
     snappedShape.type = SnappedShape::Rectangle;
     snappedShape.p1 = snappedShape.origP1 = Point(avgLeftX, avgTopY);
     snappedShape.p2 = snappedShape.origP2 = Point(avgRightX, avgBottomY);
-    double cx = (avgLeftX + avgRightX) * 0.5;
-    double cy = (avgTopY + avgBottomY) * 0.5;
     bool rightSide = holdAnchor.x >= cx;
     bool bottomSide = holdAnchor.y >= cy;
     snappedShape.rectFixedCorner = Point(rightSide ? avgLeftX : avgRightX, bottomSide ? avgTopY : avgBottomY);
@@ -192,10 +201,20 @@ bool StrokeBuilder::updateSnappedShapeFromPoint(Point p)
     Point fixed = snappedShape.rectFixedCorner;
     Point cur(snappedShape.rectDragCorner.x + (p.x - snapPos.x),
               snappedShape.rectDragCorner.y + (p.y - snapPos.y));
-    if(std::abs(cur.x - fixed.x) < 8.0)
-      cur.x = fixed.x + (cur.x >= fixed.x ? 8.0 : -8.0);
-    if(std::abs(cur.y - fixed.y) < 8.0)
-      cur.y = fixed.y + (cur.y >= fixed.y ? 8.0 : -8.0);
+    double dx = cur.x - fixed.x;
+    double dy = cur.y - fixed.y;
+    if(std::abs(dx) < 8.0)
+      dx = (dx >= 0 ? 8.0 : -8.0);
+    if(std::abs(dy) < 8.0)
+      dy = (dy >= 0 ? 8.0 : -8.0);
+    double aw = std::abs(dx), ah = std::abs(dy);
+    if(std::max(aw, ah) / std::min(aw, ah) <= 1.07) {
+      double side = 0.5 * (aw + ah);
+      dx = (dx >= 0 ? side : -side);
+      dy = (dy >= 0 ? side : -side);
+    }
+    cur.x = fixed.x + dx;
+    cur.y = fixed.y + dy;
     snappedShape.p1 = Point(std::min(fixed.x, cur.x), std::min(fixed.y, cur.y));
     snappedShape.p2 = Point(std::max(fixed.x, cur.x), std::max(fixed.y, cur.y));
     return true;
@@ -881,10 +900,10 @@ void FilledStrokeBuilder::rebuildSnappedStroke()
     double avgRightX  = snappedShape.p2.x;
     double avgBottomY = snappedShape.p2.y;
 
-    Point o0 = {avgLeftX, avgTopY};
-    Point o1 = {avgRightX, avgTopY};
-    Point o2 = {avgRightX, avgBottomY};
-    Point o3 = {avgLeftX, avgBottomY};
+    Point o0 = { avgLeftX - halfWidth, avgTopY - halfWidth };
+    Point o1 = { avgRightX + halfWidth, avgTopY - halfWidth };
+    Point o2 = { avgRightX + halfWidth, avgBottomY + halfWidth };
+    Point o3 = { avgLeftX - halfWidth, avgBottomY + halfWidth };
 
     Path2D hollowRect;
     hollowRect.moveTo(o0.x, o0.y);
@@ -897,10 +916,10 @@ void FilledStrokeBuilder::rebuildSnappedStroke()
     stroke->connectPath(hollowRect);
 
     if ((avgRightX - avgLeftX) > pen.width + 1.0 && (avgBottomY - avgTopY) > pen.width + 1.0) {
-      Point i0 = { o0.x + halfWidth, o0.y + halfWidth };
-      Point i1 = { o1.x - halfWidth, o1.y + halfWidth };
-      Point i2 = { o2.x - halfWidth, o2.y - halfWidth };
-      Point i3 = { o3.x + halfWidth, o3.y - halfWidth };
+      Point i0 = { avgLeftX + halfWidth, avgTopY + halfWidth };
+      Point i1 = { avgRightX - halfWidth, avgTopY + halfWidth };
+      Point i2 = { avgRightX - halfWidth, avgBottomY - halfWidth };
+      Point i3 = { avgLeftX + halfWidth, avgBottomY - halfWidth };
 
       Path2D innerRect;
       innerRect.moveTo(i0.x, i0.y);
