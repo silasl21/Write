@@ -708,7 +708,7 @@ static void shutdownPenHaptics()
     LeaveCriticalSection(&g_hapticCs);
     if(g_hapticWakeEvent)
       SetEvent(g_hapticWakeEvent);
-    WaitForSingleObject(g_writerThread, 1500);
+    WaitForSingleObject(g_writerThread, 400);
     CloseHandle(g_writerThread);
     g_writerThread = NULL;
   }
@@ -716,6 +716,11 @@ static void shutdownPenHaptics()
     CloseHandle(g_hapticWakeEvent);
     g_hapticWakeEvent = NULL;
   }
+}
+
+void winShutdownPenHaptics()
+{
+  shutdownPenHaptics();
 }
 
 static void stopHapticTexture()

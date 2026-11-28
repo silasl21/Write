@@ -473,6 +473,14 @@ int SDL_main(int argc, char* argv[])
 
   delete scribbleApp;
   delete svgGui;
+#if PLATFORM_WIN
+  if(sdlWindow)
+    SDL_HideWindow(sdlWindow);
+  winShutdownPenHaptics();
+  fflush(NULL);
+  unet_terminate();
+  TerminateProcess(GetCurrentProcess(), 0);
+#endif
   delete painter;
   if(nvglFB)
     nvgluDeleteFramebuffer(nvglFB);
@@ -480,6 +488,8 @@ int SDL_main(int argc, char* argv[])
     delete swThreadPool;
   if(sdlContext)
     SDL_GL_DeleteContext(sdlContext);
+  if(sdlWindow)
+    SDL_DestroyWindow(sdlWindow);
 #if USE_GL_BLITTER
   nvgswuDeleteBlitter(swBlitter);
   free(swFB);

@@ -24,3 +24,4 @@ int winRunCommand(const std::string& cmdLine, std::string* output = NULL);
 void winSetPenHapticsConfig(bool enabled, double intensity01);
 void winSetPenHapticsTool(WinPenHapticTool tool);
 void winTriggerPenHapticClick();
+void winShutdownPenHaptics();

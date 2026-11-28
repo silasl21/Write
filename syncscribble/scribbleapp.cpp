@@ -449,6 +449,7 @@ ScribbleApp::~ScribbleApp()
   if(!disableConfigSave)
     cfg->saveConfigFile(cfgFile.c_str(), true);
   delete cfg;  cfg = NULL;
+  win->sdlWindow = NULL;  // owned by Application; must outlive GL context/painter teardown
   delete win;  win = NULL;
 #if PLATFORM_DESKTOP
   removeDir(tempPath.c_str(), true);
