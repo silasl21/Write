@@ -2379,24 +2379,42 @@ bool ScribbleApp::importPDF(const std::string& destDir)
   if(useVector) {
     std::string cmd = cfg->String("pdfVectorImportCmd", "");
     if(cmd.empty()) {
-      FSPath bundled(Application::appDir, "pdf2write.cmd");
-      if(bundled.exists())
-        cmd = bundled.c_str();
-      else
-        cmd = FSPath("C:/Tools/pdf2write.cmd").exists() ? "C:\\Tools\\pdf2write.cmd" : "pdf2write";
+      FSPath bundledPs1(Application::appDir, "pdf2write.ps1");
+      FSPath bundledCmd(Application::appDir, "pdf2write.cmd");
+      if(bundledPs1.exists()) {
+        std::string ps1Slash = toForwardSlashes(bundledPs1.c_str());
+        fullCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + ps1Slash
+            + "\" --vector -o \"" + outPathSlash + "\" \"" + pdfPathSlash + "\"";
+      }
+      else {
+        cmd = bundledCmd.exists() ? bundledCmd.c_str()
+            : (FSPath("C:/Tools/pdf2write.cmd").exists() ? "C:\\Tools\\pdf2write.cmd" : "pdf2write");
+        fullCmd = "cmd.exe /c \"\"" + cmd + "\" --vector -o \"" + outPathSlash + "\" \"" + pdfPathSlash + "\"\"";
+      }
     }
-    fullCmd = "cmd.exe /c \"\"" + cmd + "\" --vector -o \"" + outPathSlash + "\" \"" + pdfPathSlash + "\"\"";
+    else {
+      fullCmd = "cmd.exe /c \"\"" + cmd + "\" --vector -o \"" + outPathSlash + "\" \"" + pdfPathSlash + "\"\"";
+    }
   }
   else {
     std::string cmd = cfg->String("pdfImportCmd", "");
     if(cmd.empty()) {
-      FSPath bundled(Application::appDir, "pdf2lightwrite.cmd");
-      if(bundled.exists())
-        cmd = bundled.c_str();
-      else
-        cmd = FSPath("C:/Tools/pdf2lightwrite.cmd").exists() ? "C:\\Tools\\pdf2lightwrite.cmd" : "pdf2lightwrite";
+      FSPath bundledPs1(Application::appDir, "pdf2lightwrite.ps1");
+      FSPath bundledCmd(Application::appDir, "pdf2lightwrite.cmd");
+      if(bundledPs1.exists()) {
+        std::string ps1Slash = toForwardSlashes(bundledPs1.c_str());
+        fullCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + ps1Slash
+            + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"";
+      }
+      else {
+        cmd = bundledCmd.exists() ? bundledCmd.c_str()
+            : (FSPath("C:/Tools/pdf2lightwrite.cmd").exists() ? "C:\\Tools\\pdf2lightwrite.cmd" : "pdf2lightwrite");
+        fullCmd = "cmd.exe /c \"\"" + cmd + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"\"";
+      }
     }
-    fullCmd = "cmd.exe /c \"\"" + cmd + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"\"";
+    else {
+      fullCmd = "cmd.exe /c \"\"" + cmd + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"\"";
+    }
   }
 
   const char* modeLabel = useVector ? _("Vector") : _("Light");

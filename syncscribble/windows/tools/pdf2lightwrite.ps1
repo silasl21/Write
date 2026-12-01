@@ -34,6 +34,55 @@ function Find-PopplerExe([string]$ExeName) {
     return $null
 }
 
+function Format-WinArg([string]$Arg) {
+    if ($null -eq $Arg) { return '""' }
+    if ($Arg.Length -gt 0 -and $Arg -notmatch '[\s"]') { return $Arg }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $bs = 0
+    for ($i = 0; $i -lt $Arg.Length; $i++) {
+        $ch = $Arg[$i]
+        if ($ch -eq '\') {
+            $bs++
+        } elseif ($ch -eq '"') {
+            if ($bs -gt 0) { [void]$sb.Append('\', $bs * 2) }
+            $bs = 0
+            [void]$sb.Append('\"')
+        } else {
+            if ($bs -gt 0) { [void]$sb.Append('\', $bs) }
+            $bs = 0
+            [void]$sb.Append($ch)
+        }
+    }
+    if ($bs -gt 0) { [void]$sb.Append('\', $bs * 2) }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+function Invoke-NativeTool([string]$ExePath, [string[]]$ArgList) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $ExePath
+    $psi.Arguments = (($ArgList | ForEach-Object { Format-WinArg $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $proc.WaitForExit()
+    [System.Threading.Tasks.Task]::WaitAll(@($outTask, $errTask))
+
+    return [PSCustomObject]@{
+        ExitCode = $proc.ExitCode
+        StdOut   = $outTask.Result
+        StdErr   = $errTask.Result
+    }
+}
+
 $pdftoppm = Find-PopplerExe 'pdftoppm.exe'
 if (-not $pdftoppm) {
     [Console]::Error.WriteLine('Poppler (pdftoppm.exe) not found. Install it with: winget install oschwartz10612.Poppler')
@@ -62,10 +111,12 @@ $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("pdf2lightwrite_" + [Sys
 
 try {
     Write-Output "Extracting pages from $inFull at $Dpi DPI..."
-    & $pdftoppm -jpeg -r $Dpi $inFull (Join-Path $tempDir 'page')
-    if ($LASTEXITCODE -ne 0) {
-        [Console]::Error.WriteLine("pdftoppm failed with exit code $LASTEXITCODE")
-        exit $LASTEXITCODE
+    $ppmRes = Invoke-NativeTool $pdftoppm @('-jpeg', '-r', "$Dpi", $inFull, (Join-Path $tempDir 'page'))
+    if ($ppmRes.ExitCode -ne 0) {
+        $errMsg = if ($ppmRes.StdErr) { $ppmRes.StdErr.Trim() } else { '' }
+        if ($errMsg.Length -gt 1200) { $errMsg = $errMsg.Substring(0, 1200) + '...' }
+        [Console]::Error.WriteLine("pdftoppm failed with exit code $($ppmRes.ExitCode): $errMsg")
+        exit $ppmRes.ExitCode
     }
 
     $images = Get-ChildItem -LiteralPath $tempDir -Filter 'page-*.jpg' | Sort-Object {

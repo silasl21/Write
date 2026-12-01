@@ -59,6 +59,64 @@ function Find-PopplerExe([string]$ExeName) {
     return $null
 }
 
+function Format-WinArg([string]$Arg) {
+    if ($null -eq $Arg) { return '""' }
+    if ($Arg.Length -gt 0 -and $Arg -notmatch '[\s"]') { return $Arg }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $bs = 0
+    for ($i = 0; $i -lt $Arg.Length; $i++) {
+        $ch = $Arg[$i]
+        if ($ch -eq '\') {
+            $bs++
+        } elseif ($ch -eq '"') {
+            if ($bs -gt 0) { [void]$sb.Append('\', $bs * 2) }
+            $bs = 0
+            [void]$sb.Append('\"')
+        } else {
+            if ($bs -gt 0) { [void]$sb.Append('\', $bs) }
+            $bs = 0
+            [void]$sb.Append($ch)
+        }
+    }
+    if ($bs -gt 0) { [void]$sb.Append('\', $bs * 2) }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+function Invoke-NativeTool([string]$ExePath, [string[]]$ArgList) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $ExePath
+    $psi.Arguments = (($ArgList | ForEach-Object { Format-WinArg $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $proc.WaitForExit()
+    [System.Threading.Tasks.Task]::WaitAll(@($outTask, $errTask))
+
+    return [PSCustomObject]@{
+        ExitCode = $proc.ExitCode
+        StdOut   = $outTask.Result
+        StdErr   = $errTask.Result
+    }
+}
+
+function Format-ShortErr([string]$ErrText) {
+    if ([string]::IsNullOrWhiteSpace($ErrText)) { return '' }
+    $trimmed = $ErrText.Trim()
+    if ($trimmed.Length -gt 1200) {
+        return $trimmed.Substring(0, 1200) + '...'
+    }
+    return $trimmed
+}
+
 $cwd = (Get-Location).Path
 $inFull = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($cwd, $pdfIn))
 if (-not (Test-Path -LiteralPath $inFull)) {
@@ -90,15 +148,24 @@ try {
             exit 1
         }
 
+        $totalPages = $null
+        $pdfinfo = Find-PopplerExe 'pdfinfo.exe'
+        if ($pdfinfo) {
+            $infoRes = Invoke-NativeTool $pdfinfo @($inFull)
+            if ($infoRes.ExitCode -eq 0 -and $infoRes.StdOut -match '(?m)^Pages:\s+(\d+)') {
+                $totalPages = [int]$matches[1]
+            }
+        }
+
+        $maxPages = if ($totalPages -and $totalPages -gt 0) { $totalPages } else { 1000 }
         $pageFiles = New-Object System.Collections.Generic.List[string]
-        for ($p = 1; $p -le 1000; $p++) {
+        for ($p = 1; $p -le $maxPages; $p++) {
             $pFile = Join-Path $tempDir "page_$p.svg"
-            $errFile = Join-Path $tempDir "page_${p}_err.txt"
-            $proc = Start-Process -FilePath $pdftocairo -ArgumentList @('-svg', '-f', "$p", '-l', "$p", $inFull, $pFile) -NoNewWindow -Wait -PassThru -RedirectStandardError $errFile
-            if ($proc.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $pFile) -or (Get-Item -LiteralPath $pFile).Length -eq 0) {
-                if ($p -eq 1) {
-                    $errMsg = if (Test-Path -LiteralPath $errFile) { Get-Content -LiteralPath $errFile -Raw } else { '' }
-                    [Console]::Error.WriteLine("pdftocairo failed on page 1 (exit $($proc.ExitCode)): $errMsg")
+            $res = Invoke-NativeTool $pdftocairo @('-svg', '-f', "$p", '-l', "$p", $inFull, $pFile)
+            if ($res.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $pFile) -or (Get-Item -LiteralPath $pFile).Length -eq 0) {
+                if ($p -eq 1 -or $null -ne $totalPages) {
+                    $errMsg = Format-ShortErr $res.StdErr
+                    [Console]::Error.WriteLine("pdftocairo failed on page $p (exit $($res.ExitCode)): $errMsg")
                     exit 1
                 }
                 break
@@ -106,13 +173,36 @@ try {
             $pageFiles.Add($pFile)
         }
 
+        if ($pageFiles.Count -eq 0) {
+            [Console]::Error.WriteLine('No vector SVG pages were produced by pdftocairo.')
+            exit 2
+        }
+
         $fs = [System.IO.File]::Create($finalOut)
         try {
             $targetStream = if ($compress) { New-Object System.IO.Compression.GZipStream($fs, [System.IO.Compression.CompressionLevel]::Optimal) } else { $fs }
             try {
-                foreach ($pf in $pageFiles) {
+                for ($idx = 0; $idx -lt $pageFiles.Count; $idx++) {
+                    $pf = $pageFiles[$idx]
                     $bytes = [System.IO.File]::ReadAllBytes($pf)
-                    $targetStream.Write($bytes, 0, $bytes.Length)
+                    $offset = 0
+                    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+                        $offset = 3
+                    }
+                    # Strip leading <?xml ...?> declaration from pages 2..N so multi-page SVG documents remain well-formed XML
+                    if ($idx -gt 0) {
+                        $headLen = [Math]::Min(512, $bytes.Length - $offset)
+                        if ($headLen -gt 0) {
+                            $headStr = [System.Text.Encoding]::UTF8.GetString($bytes, $offset, $headLen)
+                            $m = [regex]::Match($headStr, '^\s*<\?xml\b[^?]*\?>\s*')
+                            if ($m.Success) {
+                                $offset += [System.Text.Encoding]::UTF8.GetByteCount($m.Value)
+                            }
+                        }
+                    }
+                    if ($bytes.Length -gt $offset) {
+                        $targetStream.Write($bytes, $offset, $bytes.Length - $offset)
+                    }
                 }
             } finally {
                 if ($compress) { $targetStream.Dispose() }
@@ -132,10 +222,11 @@ try {
     }
 
     Write-Output "Converting $inFull to images..."
-    & $pdftoppm -png -r 300 $inFull (Join-Path $tempDir 'out')
-    if ($LASTEXITCODE -ne 0) {
-        [Console]::Error.WriteLine("pdftoppm failed with exit code $LASTEXITCODE")
-        exit $LASTEXITCODE
+    $ppmRes = Invoke-NativeTool $pdftoppm @('-png', '-r', '300', $inFull, (Join-Path $tempDir 'out'))
+    if ($ppmRes.ExitCode -ne 0) {
+        $errMsg = Format-ShortErr $ppmRes.StdErr
+        [Console]::Error.WriteLine("pdftoppm failed with exit code $($ppmRes.ExitCode): $errMsg")
+        exit $ppmRes.ExitCode
     }
 
     $pngPages = Get-ChildItem -LiteralPath $tempDir -Filter 'out-*.png' | Sort-Object {

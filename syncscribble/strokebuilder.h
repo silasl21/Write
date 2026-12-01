@@ -71,6 +71,7 @@ protected:
   bool checkHoldReady(Timestamp now);
   bool detectSnappedShape(Timestamp now);
   bool updateSnappedShapeFromPoint(Point p);
+  static void buildSnappedPath(Path2D& path, const SnappedShape& shape, Dim strokeWidth);
   virtual void rebuildSnappedStroke() {}
 
   Timestamp holdStartTime = 0;

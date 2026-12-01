@@ -343,42 +343,38 @@ void StrokedStrokeBuilder::removePoints(int n)
 
 Rect StrokedStrokeBuilder::getDirty()
 {
-  Rect r = dirty.pad(width/2);
+  Rect r = dirty.pad(shapeSnapped ? width : width/2);
   dirty = Rect();
   return r;
 }
 
-void StrokedStrokeBuilder::rebuildSnappedStroke()
+void StrokeBuilder::buildSnappedPath(Path2D& path, const SnappedShape& shape, Dim strokeWidth)
 {
-  if(snappedShape.type == SnappedShape::None)
-    return;
+  path.clear();
 
-  dirty.rectUnion(stroke->getBBox());
-  stroke->clear();
-
-  switch(snappedShape.type) {
+  switch(shape.type) {
   case SnappedShape::Circle: {
-    Point centroid = snappedShape.p1;
-    double radius = snappedShape.radius;
+    Point centroid = shape.p1;
+    double radius = shape.radius;
     int numSegments = std::max(32, static_cast<int>(2 * M_PI * radius / 4.0));
     for(int i = 0; i < numSegments; ++i) {
       double angle = 2 * M_PI * i / numSegments;
       double x = centroid.x + radius * std::cos(angle);
       double y = centroid.y + radius * std::sin(angle);
       if(i == 0)
-        stroke->moveTo(x, y);
+        path.moveTo(x, y);
       else
-        stroke->lineTo(x, y);
+        path.lineTo(x, y);
     }
-    stroke->closeSubpath();
+    path.closeSubpath();
     break;
   }
   case SnappedShape::Ellipse: {
-    Point center = snappedShape.p1;
-    double rx = snappedShape.rx;
-    double ry = snappedShape.ry;
-    double ca = std::cos(snappedShape.angle);
-    double sa = std::sin(snappedShape.angle);
+    Point center = shape.p1;
+    double rx = shape.rx;
+    double ry = shape.ry;
+    double ca = std::cos(shape.angle);
+    double sa = std::sin(shape.angle);
     double approxPerim = M_PI * (rx + ry);
     int numSegments = std::max(32, static_cast<int>(approxPerim / 4.0));
     for(int i = 0; i < numSegments; ++i) {
@@ -388,59 +384,59 @@ void StrokedStrokeBuilder::rebuildSnappedStroke()
       double x = center.x + lx * ca - ly * sa;
       double y = center.y + lx * sa + ly * ca;
       if(i == 0)
-        stroke->moveTo(x, y);
+        path.moveTo(x, y);
       else
-        stroke->lineTo(x, y);
+        path.lineTo(x, y);
     }
-    stroke->closeSubpath();
+    path.closeSubpath();
     break;
   }
   case SnappedShape::Rectangle: {
-    stroke->moveTo(snappedShape.p1.x, snappedShape.p1.y);
-    stroke->lineTo(snappedShape.p2.x, snappedShape.p1.y);
-    stroke->lineTo(snappedShape.p2.x, snappedShape.p2.y);
-    stroke->lineTo(snappedShape.p1.x, snappedShape.p2.y);
-    stroke->closeSubpath();
+    path.moveTo(shape.p1.x, shape.p1.y);
+    path.lineTo(shape.p2.x, shape.p1.y);
+    path.lineTo(shape.p2.x, shape.p2.y);
+    path.lineTo(shape.p1.x, shape.p2.y);
+    path.closeSubpath();
     break;
   }
   case SnappedShape::Triangle: {
-    stroke->moveTo(snappedShape.tri[0].x, snappedShape.tri[0].y);
-    stroke->lineTo(snappedShape.tri[1].x, snappedShape.tri[1].y);
-    stroke->lineTo(snappedShape.tri[2].x, snappedShape.tri[2].y);
-    stroke->closeSubpath();
+    path.moveTo(shape.tri[0].x, shape.tri[0].y);
+    path.lineTo(shape.tri[1].x, shape.tri[1].y);
+    path.lineTo(shape.tri[2].x, shape.tri[2].y);
+    path.closeSubpath();
     break;
   }
   case SnappedShape::Arrow: {
-    Point start = snappedShape.p1;
-    Point end = snappedShape.p2;
+    Point start = shape.p1;
+    Point end = shape.p2;
     double shaftLen = start.dist(end);
     if(shaftLen <= 1e-6)
       break;
-    stroke->moveTo(start.x, start.y);
-    stroke->lineTo(end.x, end.y);
+    path.moveTo(start.x, start.y);
+    path.lineTo(end.x, end.y);
 
     double ux = (end.x - start.x) / shaftLen;
     double uy = (end.y - start.y) / shaftLen;
-    double headLength = std::min(shaftLen * 0.45, std::max(11.0, width * 3.2));
+    double headLength = std::min(shaftLen * 0.45, std::max(11.0, strokeWidth * 3.2));
     const double angleRad1 = 145.0 * M_PI / 180.0;
     const double angleRad2 = -145.0 * M_PI / 180.0;
     double hx1 = std::cos(angleRad1) * ux - std::sin(angleRad1) * uy;
     double hy1 = std::sin(angleRad1) * ux + std::cos(angleRad1) * uy;
     double hx2 = std::cos(angleRad2) * ux - std::sin(angleRad2) * uy;
     double hy2 = std::sin(angleRad2) * ux + std::cos(angleRad2) * uy;
-    stroke->moveTo(end.x + hx1 * headLength, end.y + hy1 * headLength);
-    stroke->lineTo(end.x, end.y);
-    stroke->lineTo(end.x + hx2 * headLength, end.y + hy2 * headLength);
+    path.moveTo(end.x + hx1 * headLength, end.y + hy1 * headLength);
+    path.lineTo(end.x, end.y);
+    path.lineTo(end.x + hx2 * headLength, end.y + hy2 * headLength);
     break;
   }
   case SnappedShape::CurvedArrow:
   case SnappedShape::Arc: {
     Point center;
     double radius = 0.0, startAngle = 0.0, sweepAngle = 0.0;
-    if(!ShapeRecognizer::calcArcGeometry(snappedShape.p1, snappedShape.p2, snappedShape.bulge,
+    if(!ShapeRecognizer::calcArcGeometry(shape.p1, shape.p2, shape.bulge,
                                         center, radius, startAngle, sweepAngle)) {
-      stroke->moveTo(snappedShape.p1.x, snappedShape.p1.y);
-      stroke->lineTo(snappedShape.p2.x, snappedShape.p2.y);
+      path.moveTo(shape.p1.x, shape.p1.y);
+      path.lineTo(shape.p2.x, shape.p2.y);
       break;
     }
     double arcLen = radius * std::abs(sweepAngle);
@@ -451,37 +447,47 @@ void StrokedStrokeBuilder::rebuildSnappedStroke()
       double x = center.x + radius * std::cos(a);
       double y = center.y + radius * std::sin(a);
       if(i == 0)
-        stroke->moveTo(x, y);
+        path.moveTo(x, y);
       else
-        stroke->lineTo(x, y);
+        path.lineTo(x, y);
     }
-    if(snappedShape.type == SnappedShape::CurvedArrow) {
-      Point end = snappedShape.p2;
+    if(shape.type == SnappedShape::CurvedArrow) {
+      Point end = shape.p2;
       double rxTip = (end.x - center.x) / radius;
       double ryTip = (end.y - center.y) / radius;
       double ux = (sweepAngle >= 0.0) ? -ryTip : ryTip;
       double uy = (sweepAngle >= 0.0) ? rxTip : -rxTip;
-      double headLength = std::min(arcLen * 0.45, std::max(11.0, width * 3.2));
+      double headLength = std::min(arcLen * 0.45, std::max(11.0, strokeWidth * 3.2));
       const double angleRad1 = 145.0 * M_PI / 180.0;
       const double angleRad2 = -145.0 * M_PI / 180.0;
       double hx1 = std::cos(angleRad1) * ux - std::sin(angleRad1) * uy;
       double hy1 = std::sin(angleRad1) * ux + std::cos(angleRad1) * uy;
       double hx2 = std::cos(angleRad2) * ux - std::sin(angleRad2) * uy;
       double hy2 = std::sin(angleRad2) * ux + std::cos(angleRad2) * uy;
-      stroke->moveTo(end.x + hx1 * headLength, end.y + hy1 * headLength);
-      stroke->lineTo(end.x, end.y);
-      stroke->lineTo(end.x + hx2 * headLength, end.y + hy2 * headLength);
+      path.moveTo(end.x + hx1 * headLength, end.y + hy1 * headLength);
+      path.lineTo(end.x, end.y);
+      path.lineTo(end.x + hx2 * headLength, end.y + hy2 * headLength);
     }
     break;
   }
   case SnappedShape::Line:
-    stroke->moveTo(snappedShape.p1.x, snappedShape.p1.y);
-    stroke->lineTo(snappedShape.p2.x, snappedShape.p2.y);
+    path.moveTo(shape.p1.x, shape.p1.y);
+    path.lineTo(shape.p2.x, shape.p2.y);
     break;
   default:
     break;
   }
+}
 
+void StrokedStrokeBuilder::rebuildSnappedStroke()
+{
+  if(snappedShape.type == SnappedShape::None)
+    return;
+
+  dirty.rectUnion(stroke->getBBox());
+  element->node->setAttr<int>("stroke-linejoin",
+      snappedShape.type == SnappedShape::Rectangle ? Painter::MiterJoin : Painter::RoundJoin);
+  buildSnappedPath(*stroke, snappedShape, width);
   element->node->invalidate(false);
   dirty.rectUnion(stroke->getBBox());
 }
@@ -795,229 +801,33 @@ void FilledStrokeBuilder::removePoints(int n)
 
 Rect FilledStrokeBuilder::getDirty()
 {
-  Rect r = dirty;
+  Rect r = shapeSnapped ? dirty.pad(pen.width) : dirty;
   dirty = Rect();
   return r;
 }
 
 void FilledStrokeBuilder::rebuildSnappedStroke()
 {
-  if (snappedShape.type == SnappedShape::None)
+  if(snappedShape.type == SnappedShape::None)
     return;
 
   removePoints(-1);
-  double halfWidth = pen.width / 2.0;
 
-  switch (snappedShape.type) {
-  case SnappedShape::Circle: {
-    Point centroid = snappedShape.p1;
-    double avgRadius = snappedShape.radius;
-    double circumference = 2 * M_PI * avgRadius;
-    int numSegments = std::max(24, static_cast<int>(circumference / 5.0));
+  SvgNode* node = element->node;
+  node->removeClass(Element::FLAT_PEN_CLASS);
+  node->removeClass(Element::ROUND_PEN_CLASS);
+  node->removeClass(Element::CHISEL_PEN_CLASS);
+  node->addClass(Element::STROKE_PEN_CLASS);
+  node->setAttr<color_t>("fill", Color::NONE);
+  node->removeAttr("fill-opacity");
+  setSvgStrokeColor(node, pen.color);
+  node->setAttr<float>("stroke-width", pen.width);
+  node->setAttr<int>("stroke-linecap", Painter::RoundCap);
+  node->setAttr<int>("stroke-linejoin",
+      snappedShape.type == SnappedShape::Rectangle ? Painter::MiterJoin : Painter::RoundJoin);
 
-    Path2D outerCircle;
-    for (int i = 0; i < numSegments; ++i) {
-      double angle = 2 * M_PI * i / numSegments;
-      Point point = {
-        centroid.x + (avgRadius + halfWidth) * std::cos(angle),
-        centroid.y + (avgRadius + halfWidth) * std::sin(angle)
-      };
-      if (i == 0)
-        outerCircle.moveTo(point.x, point.y);
-      else
-        outerCircle.lineTo(point.x, point.y);
-    }
-    outerCircle.closeSubpath();
-
-    stroke->clear();
-    stroke->connectPath(outerCircle);
-
-    if (avgRadius > halfWidth + 0.5) {
-      Path2D innerCircle;
-      for (int i = 0; i < numSegments; ++i) {
-        double angle = 2 * M_PI * i / numSegments;
-        Point point = {
-          centroid.x + (avgRadius - halfWidth) * std::cos(angle),
-          centroid.y + (avgRadius - halfWidth) * std::sin(angle)
-        };
-        if (i == 0)
-          innerCircle.moveTo(point.x, point.y);
-        else
-          innerCircle.lineTo(point.x, point.y);
-      }
-      innerCircle.closeSubpath();
-      stroke->connectPath(innerCircle.toReversed());
-    }
-    break;
-  }
-  case SnappedShape::Ellipse: {
-    Point center = snappedShape.p1;
-    double rx = snappedShape.rx;
-    double ry = snappedShape.ry;
-    double ca = std::cos(snappedShape.angle);
-    double sa = std::sin(snappedShape.angle);
-    double approxPerim = M_PI * (rx + ry);
-    int numSegments = std::max(28, static_cast<int>(approxPerim / 5.0));
-
-    Path2D outerEllipse;
-    for (int i = 0; i < numSegments; ++i) {
-      double t = 2.0 * M_PI * i / numSegments;
-      double lx = (rx + halfWidth) * std::cos(t);
-      double ly = (ry + halfWidth) * std::sin(t);
-      double x = center.x + lx * ca - ly * sa;
-      double y = center.y + lx * sa + ly * ca;
-      if (i == 0)
-        outerEllipse.moveTo(x, y);
-      else
-        outerEllipse.lineTo(x, y);
-    }
-    outerEllipse.closeSubpath();
-
-    stroke->clear();
-    stroke->connectPath(outerEllipse);
-
-    if (rx > halfWidth + 0.5 && ry > halfWidth + 0.5) {
-      Path2D innerEllipse;
-      for (int i = 0; i < numSegments; ++i) {
-        double t = 2.0 * M_PI * i / numSegments;
-        double lx = (rx - halfWidth) * std::cos(t);
-        double ly = (ry - halfWidth) * std::sin(t);
-        double x = center.x + lx * ca - ly * sa;
-        double y = center.y + lx * sa + ly * ca;
-        if (i == 0)
-          innerEllipse.moveTo(x, y);
-        else
-          innerEllipse.lineTo(x, y);
-      }
-      innerEllipse.closeSubpath();
-      stroke->connectPath(innerEllipse.toReversed());
-    }
-    break;
-  }
-  case SnappedShape::Rectangle: {
-    double avgLeftX   = snappedShape.p1.x;
-    double avgTopY    = snappedShape.p1.y;
-    double avgRightX  = snappedShape.p2.x;
-    double avgBottomY = snappedShape.p2.y;
-
-    Point o0 = { avgLeftX - halfWidth, avgTopY - halfWidth };
-    Point o1 = { avgRightX + halfWidth, avgTopY - halfWidth };
-    Point o2 = { avgRightX + halfWidth, avgBottomY + halfWidth };
-    Point o3 = { avgLeftX - halfWidth, avgBottomY + halfWidth };
-
-    Path2D hollowRect;
-    hollowRect.moveTo(o0.x, o0.y);
-    hollowRect.lineTo(o1.x, o1.y);
-    hollowRect.lineTo(o2.x, o2.y);
-    hollowRect.lineTo(o3.x, o3.y);
-    hollowRect.closeSubpath();
-
-    stroke->clear();
-    stroke->connectPath(hollowRect);
-
-    if ((avgRightX - avgLeftX) > pen.width + 1.0 && (avgBottomY - avgTopY) > pen.width + 1.0) {
-      Point i0 = { avgLeftX + halfWidth, avgTopY + halfWidth };
-      Point i1 = { avgRightX - halfWidth, avgTopY + halfWidth };
-      Point i2 = { avgRightX - halfWidth, avgBottomY - halfWidth };
-      Point i3 = { avgLeftX + halfWidth, avgBottomY - halfWidth };
-
-      Path2D innerRect;
-      innerRect.moveTo(i0.x, i0.y);
-      innerRect.lineTo(i1.x, i1.y);
-      innerRect.lineTo(i2.x, i2.y);
-      innerRect.lineTo(i3.x, i3.y);
-      innerRect.closeSubpath();
-      stroke->connectPath(innerRect.toReversed());
-    }
-    break;
-  }
-  case SnappedShape::Triangle: {
-    stroke->clear();
-    for (int i = 0; i < 3; ++i)
-      addRoundSubpath(*stroke, snappedShape.tri[i], pen.width, snappedShape.tri[(i + 1) % 3], pen.width);
-    break;
-  }
-  case SnappedShape::Arrow: {
-    Point start = snappedShape.p1;
-    Point end = snappedShape.p2;
-    double dx = end.x - start.x;
-    double dy = end.y - start.y;
-    double shaftLen = std::hypot(dx, dy);
-    if (shaftLen <= 1e-6)
-      break;
-
-    double headLength = std::min(shaftLen * 0.45, std::max(11.0, pen.width * 3.2));
-    double ux = dx / shaftLen;
-    double uy = dy / shaftLen;
-    const double angleRad1 = 145.0 * M_PI / 180.0;
-    const double angleRad2 = -145.0 * M_PI / 180.0;
-    double hx1 = std::cos(angleRad1) * ux - std::sin(angleRad1) * uy;
-    double hy1 = std::sin(angleRad1) * ux + std::cos(angleRad1) * uy;
-    double hx2 = std::cos(angleRad2) * ux - std::sin(angleRad2) * uy;
-    double hy2 = std::sin(angleRad2) * ux + std::cos(angleRad2) * uy;
-    Point tip1(end.x + hx1 * headLength, end.y + hy1 * headLength);
-    Point tip2(end.x + hx2 * headLength, end.y + hy2 * headLength);
-
-    stroke->clear();
-    addRoundSubpath(*stroke, start, pen.width, end, pen.width);
-    addRoundSubpath(*stroke, end, pen.width, tip1, pen.width);
-    addRoundSubpath(*stroke, end, pen.width, tip2, pen.width);
-    break;
-  }
-  case SnappedShape::CurvedArrow:
-  case SnappedShape::Arc: {
-    stroke->clear();
-    Point center;
-    double radius = 0.0, startAngle = 0.0, sweepAngle = 0.0;
-    if (!ShapeRecognizer::calcArcGeometry(snappedShape.p1, snappedShape.p2, snappedShape.bulge,
-                                          center, radius, startAngle, sweepAngle)) {
-      addRoundSubpath(*stroke, snappedShape.p1, pen.width, snappedShape.p2, pen.width);
-      break;
-    }
-    double arcLen = radius * std::abs(sweepAngle);
-    int numSegs = std::max(16, static_cast<int>(arcLen / 4.0));
-    Point prev(center.x + radius * std::cos(startAngle), center.y + radius * std::sin(startAngle));
-    for (int i = 1; i <= numSegs; ++i) {
-      double t = double(i) / numSegs;
-      double a = startAngle + sweepAngle * t;
-      Point cur(center.x + radius * std::cos(a), center.y + radius * std::sin(a));
-      addRoundSubpath(*stroke, prev, pen.width, cur, pen.width);
-      prev = cur;
-    }
-    if (snappedShape.type == SnappedShape::CurvedArrow) {
-      Point end = snappedShape.p2;
-      double rxTip = (end.x - center.x) / radius;
-      double ryTip = (end.y - center.y) / radius;
-      double ux = (sweepAngle >= 0.0) ? -ryTip : ryTip;
-      double uy = (sweepAngle >= 0.0) ? rxTip : -rxTip;
-      double headLength = std::min(arcLen * 0.45, std::max(11.0, pen.width * 3.2));
-      const double angleRad1 = 145.0 * M_PI / 180.0;
-      const double angleRad2 = -145.0 * M_PI / 180.0;
-      double hx1 = std::cos(angleRad1) * ux - std::sin(angleRad1) * uy;
-      double hy1 = std::sin(angleRad1) * ux + std::cos(angleRad1) * uy;
-      double hx2 = std::cos(angleRad2) * ux - std::sin(angleRad2) * uy;
-      double hy2 = std::sin(angleRad2) * ux + std::cos(angleRad2) * uy;
-      Point tip1(end.x + hx1 * headLength, end.y + hy1 * headLength);
-      Point tip2(end.x + hx2 * headLength, end.y + hy2 * headLength);
-      addRoundSubpath(*stroke, end, pen.width, tip1, pen.width);
-      addRoundSubpath(*stroke, end, pen.width, tip2, pen.width);
-    }
-    break;
-  }
-  case SnappedShape::Line: {
-    Point start = snappedShape.p1;
-    Point end = snappedShape.p2;
-    if (start.dist(end) <= 1e-6)
-      break;
-    stroke->clear();
-    addRoundSubpath(*stroke, start, pen.width, end, pen.width);
-    break;
-  }
-  default:
-    break;
-  }
-
-  element->node->invalidate(false);
+  buildSnappedPath(*stroke, snappedShape, pen.width);
+  node->invalidate(false);
   dirty.rectUnion(stroke->getBBox());
 }
 // filters
