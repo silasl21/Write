@@ -2293,16 +2293,6 @@ bool ScribbleApp::importPDF(const std::string& destDir)
   rbVector->setMargins(2, 0, 2, 0);
   rbLight->setChecked(true);
   rbVector->setChecked(false);
-  rbLight->onClicked = [&useVector, rbLight, rbVector]() {
-    useVector = false;
-    rbLight->setChecked(true);
-    rbVector->setChecked(false);
-  };
-  rbVector->onClicked = [&useVector, rbLight, rbVector]() {
-    useVector = true;
-    rbLight->setChecked(false);
-    rbVector->setChecked(true);
-  };
   dialogBody->addWidget(rbLight);
   dialogBody->addWidget(rbVector);
 
@@ -2324,6 +2314,24 @@ bool ScribbleApp::importPDF(const std::string& destDir)
   nameRow->addWidget(extWidget);
   dialogBody->addWidget(nameRow);
 
+  Widget* dpiLabel = new Widget(createTextNode(_("Resolution (blank for default):")));
+  dpiLabel->setMargins(10, 0, 4, 0);
+  dialogBody->addWidget(dpiLabel);
+
+  TextEdit* dpiEdit = createTextEdit();
+  setMinWidth(dpiEdit, 90);
+  dpiEdit->setText("");
+
+  SvgText* dpiHintNode = createTextNode(_("DPI (default: 130)"));
+  dpiHintNode->addClass("weak");
+  Widget* dpiHintWidget = new Widget(dpiHintNode);
+  dpiHintWidget->setMargins(0, 0, 0, 6);
+
+  Widget* dpiRow = createRow({}, "0 0");
+  dpiRow->addWidget(dpiEdit);
+  dpiRow->addWidget(dpiHintWidget);
+  dialogBody->addWidget(dpiRow);
+
   Toolbar* msgBar = createToolbar();
   msgBar->setVisible(false);
   msgBar->node->addClass("warning");
@@ -2336,21 +2344,57 @@ bool ScribbleApp::importPDF(const std::string& destDir)
   dialog->cancelBtn = cancelBtn;
   dialog->focusedWidget = nameEdit;
 
-  nameEdit->onChanged = [dialog, msgBar, importBtn](const char* s) {
-    bool invalid = strpbrk(s, PLATFORM_WIN ? "\\/:*?\"<>|" : "/") != NULL;
-    if(msgBar->isVisible() != invalid)
-      dialog->setWinBounds(Rect::centerwh(dialog->winBounds().center(), dialog->winBounds().width(), 0));
+  auto validateInputs = [dialog, nameEdit, dpiEdit, msgBar, importBtn, &useVector]() {
+    std::string nameStr = nameEdit->text();
+    bool nameInvalid = strpbrk(nameStr.c_str(), PLATFORM_WIN ? "\\/:*?\"<>|" : "/") != NULL;
+    bool dpiInvalid = false;
+    if(!useVector) {
+      std::string dpiStr = StringRef(dpiEdit->text()).trimmed().toString();
+      if(!dpiStr.empty()) {
+        bool allDigits = dpiStr.size() <= 4;
+        for(unsigned char ch : dpiStr) {
+          if(!isdigit(ch)) {
+            allDigits = false;
+            break;
+          }
+        }
+        int dpiVal = allDigits ? atoi(dpiStr.c_str()) : 0;
+        dpiInvalid = !allDigits || dpiVal < 50 || dpiVal > 600;
+      }
+    }
+    bool invalid = nameInvalid || dpiInvalid;
+    bool visChanged = (msgBar->isVisible() != invalid);
     if(invalid)
-      msgBar->setText(_("Invalid characters in name"));
+      msgBar->setText(nameInvalid ? _("Invalid characters in name") : _("Resolution must be 50-600 DPI"));
     msgBar->setVisible(invalid);
     importBtn->setEnabled(!invalid);
+    if(visChanged)
+      dialog->setWinBounds(Rect::centerwh(dialog->winBounds().center(), dialog->winBounds().width(), 0));
   };
+
+  nameEdit->onChanged = [&validateInputs](const char*) { validateInputs(); };
+  dpiEdit->onChanged = [&validateInputs](const char*) { validateInputs(); };
+  auto setMode = [dialog, &useVector, rbLight, rbVector, dpiLabel, dpiRow, &validateInputs](bool vectorMode) {
+    useVector = vectorMode;
+    rbLight->setChecked(!vectorMode);
+    rbVector->setChecked(vectorMode);
+    dpiLabel->setVisible(!vectorMode);
+    dpiRow->setVisible(!vectorMode);
+    validateInputs();
+    dialog->setWinBounds(Rect::centerwh(dialog->winBounds().center(), dialog->winBounds().width(), 0));
+  };
+  rbLight->onClicked = [&setMode]() { setMode(false); };
+  rbVector->onClicked = [&setMode]() { setMode(true); };
 
   Dialog* prevDialog = currDialog;
   currDialog = dialog;
   int dlgRes = execDialog(dialog);
   currDialog = prevDialog;
   std::string customName = StringRef(nameEdit->text()).trimmed().toString();
+  std::string dpiStr = StringRef(dpiEdit->text()).trimmed().toString();
+  int customDpi = !dpiStr.empty() ? atoi(dpiStr.c_str()) : 0;
+  if(customDpi < 50 || customDpi > 600)
+    customDpi = 0;
   delete dialog;
 
   if(dlgRes != Dialog::ACCEPTED)
@@ -2399,6 +2443,7 @@ bool ScribbleApp::importPDF(const std::string& destDir)
     }
   }
   else {
+    std::string dpiArg = customDpi > 0 ? (" " + std::to_string(customDpi)) : "";
     std::string cmd = cfg->String("pdfImportCmd", "");
     if(cmd.empty()) {
       FSPath bundledPs1(Application::appDir, "pdf2lightwrite.ps1");
@@ -2406,22 +2451,22 @@ bool ScribbleApp::importPDF(const std::string& destDir)
       if(bundledPs1.exists()) {
         std::string ps1Slash = toForwardSlashes(bundledPs1.c_str());
         fullCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + ps1Slash
-            + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"";
+            + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"" + dpiArg;
       }
       else {
         cmd = bundledCmd.exists() ? bundledCmd.c_str()
             : (FSPath("C:/Tools/pdf2lightwrite.cmd").exists() ? "C:\\Tools\\pdf2lightwrite.cmd" : "pdf2lightwrite");
-        fullCmd = "cmd.exe /c \"\"" + cmd + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"\"";
+        fullCmd = "cmd.exe /c \"\"" + cmd + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"" + dpiArg + "\"";
       }
     }
     else {
-      fullCmd = "cmd.exe /c \"\"" + cmd + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"\"";
+      fullCmd = "cmd.exe /c \"\"" + cmd + "\" \"" + pdfPathSlash + "\" \"" + outPathSlash + "\"" + dpiArg + "\"";
     }
   }
 
-  const char* modeLabel = useVector ? _("Vector") : _("Light");
+  std::string modeLabel = useVector ? _("Vector") : (customDpi > 0 ? fstring(_("Light, %d DPI"), customDpi) : _("Light"));
   pdfImportInProgress = true;
-  showNotify(fstring(_("Converting PDF (%s): %s..."), modeLabel, pdfInfo.fileName().c_str()), 1);
+  showNotify(fstring(_("Converting PDF (%s): %s..."), modeLabel.c_str(), pdfInfo.fileName().c_str()), 1);
 
   std::string outPathCopy = outInfo.c_str();
   std::thread([fullCmd, outPathCopy, useVector]() {
