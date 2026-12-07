@@ -117,6 +117,267 @@ function Format-ShortErr([string]$ErrText) {
     return $trimmed
 }
 
+function Ensure-MaskHelper {
+    if (-not ('Pdf2WriteSvgMaskHelper' -as [type])) {
+        Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class Pdf2WriteSvgMaskHelper
+{
+    public static string MergeImageAndMask(string rgbB64, string maskB64)
+    {
+        byte[] rgbRawBytes = Convert.FromBase64String(rgbB64);
+        byte[] maskRawBytes = Convert.FromBase64String(maskB64);
+
+        using (var rgbMs = new MemoryStream(rgbRawBytes))
+        using (var maskMs = new MemoryStream(maskRawBytes))
+        using (var rgbOrig = new Bitmap(rgbMs))
+        using (var maskOrig = new Bitmap(maskMs))
+        {
+            int w = rgbOrig.Width;
+            int h = rgbOrig.Height;
+            if (w <= 0 || h <= 0) return "";
+
+            using (var rgb = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            using (var mask = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(rgb))
+                {
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.DrawImage(rgbOrig, new Rectangle(0, 0, w, h), new Rectangle(0, 0, rgbOrig.Width, rgbOrig.Height), GraphicsUnit.Pixel);
+                }
+                using (var g = Graphics.FromImage(mask))
+                {
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.InterpolationMode = (maskOrig.Width == w && maskOrig.Height == h) ? InterpolationMode.NearestNeighbor : InterpolationMode.Bilinear;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.DrawImage(maskOrig, new Rectangle(0, 0, w, h), new Rectangle(0, 0, maskOrig.Width, maskOrig.Height), GraphicsUnit.Pixel);
+                }
+
+                var rect = new Rectangle(0, 0, w, h);
+                var rgbData = rgb.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+                var maskData = mask.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+
+                int stride = rgbData.Stride;
+                int mStride = maskData.Stride;
+                int totalBytes = stride * h;
+                byte[] rgbBuf = new byte[totalBytes];
+                byte[] maskBuf = new byte[mStride * h];
+
+                Marshal.Copy(rgbData.Scan0, rgbBuf, 0, rgbBuf.Length);
+                Marshal.Copy(maskData.Scan0, maskBuf, 0, maskBuf.Length);
+                mask.UnlockBits(maskData);
+
+                int maxA = 0;
+                int minA = 255;
+
+                for (int y = 0; y < h; y++)
+                {
+                    int rRow = y * stride;
+                    int mRow = y * mStride;
+                    for (int x = 0; x < w; x++)
+                    {
+                        int ri = rRow + x * 4;
+                        int mi = mRow + x * 4;
+                        byte mB = maskBuf[mi];
+                        byte mG = maskBuf[mi + 1];
+                        byte mR = maskBuf[mi + 2];
+                        byte mA = maskBuf[mi + 3];
+                        byte sA = rgbBuf[ri + 3];
+
+                        double lum = (0.2126 * mR + 0.7152 * mG + 0.0722 * mB) * (mA / 255.0);
+                        int outA = (int)Math.Round((sA / 255.0) * lum);
+                        if (outA < 0) outA = 0;
+                        if (outA > 255) outA = 255;
+
+                        if (outA > maxA) maxA = outA;
+                        if (outA < minA) minA = outA;
+
+                        if (outA == 0)
+                        {
+                            rgbBuf[ri] = 0;
+                            rgbBuf[ri + 1] = 0;
+                            rgbBuf[ri + 2] = 0;
+                            rgbBuf[ri + 3] = 0;
+                        }
+                        else
+                        {
+                            rgbBuf[ri + 3] = (byte)outA;
+                        }
+                    }
+                }
+
+                if (maxA == 0)
+                {
+                    rgb.UnlockBits(rgbData);
+                    return "";
+                }
+                if (minA == 255)
+                {
+                    rgb.UnlockBits(rgbData);
+                    return "OPAQUE";
+                }
+
+                Marshal.Copy(rgbBuf, 0, rgbData.Scan0, rgbBuf.Length);
+                rgb.UnlockBits(rgbData);
+
+                using (var outMs = new MemoryStream())
+                {
+                    rgb.Save(outMs, ImageFormat.Png);
+                    return Convert.ToBase64String(outMs.ToArray());
+                }
+            }
+        }
+    }
+}
+'@
+    }
+}
+
+function Resolve-CairoSvgMasks([string]$SvgText) {
+    if ($SvgText -notmatch '<mask\b') {
+        return $SvgText
+    }
+
+    Ensure-MaskHelper
+
+    # Collect embedded <image id="..." ... xlink:href="data:image/...;base64,..."/> definitions
+    $images = @{}
+    $imgMatches = [regex]::Matches($SvgText, '<image\b([^>]*?)/>')
+    foreach ($im in $imgMatches) {
+        $attrs = $im.Groups[1].Value
+        $idM = [regex]::Match($attrs, '\bid="([^"]+)"')
+        $hrefM = [regex]::Match($attrs, '\bxlink:href="data:image/(?:png|jpeg);base64,([^"]+)"')
+        if ($idM.Success -and $hrefM.Success) {
+            $wM = [regex]::Match($attrs, '\bwidth="([^"]+)"')
+            $hM = [regex]::Match($attrs, '\bheight="([^"]+)"')
+            $images[$idM.Groups[1].Value] = @{
+                B64    = $hrefM.Groups[1].Value
+                Width  = if ($wM.Success) { $wM.Groups[1].Value } else { '' }
+                Height = if ($hM.Success) { $hM.Groups[1].Value } else { '' }
+            }
+        }
+    }
+
+    # Parse <mask id="..."> blocks generated by pdftocairo
+    $imgMasks = @{}
+    $opacityMasks = @{}
+    $resolvedMaskIds = New-Object 'System.Collections.Generic.HashSet[string]'
+    $maskMatches = [regex]::Matches($SvgText, '<mask\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)</mask>')
+    foreach ($mm in $maskMatches) {
+        $maskId = $mm.Groups[1].Value
+        $body = $mm.Groups[2].Value
+        $useM = [regex]::Match($body, '<use\b[^>]*\bxlink:href="#([^"]+)"')
+        if ($useM.Success -and $images.ContainsKey($useM.Groups[1].Value)) {
+            $imgMasks[$maskId] = $useM.Groups[1].Value
+            [void]$resolvedMaskIds.Add($maskId)
+        } elseif ($body -match 'fill-opacity="([0-9.]+)"') {
+            $opacityMasks[$maskId] = $matches[1]
+            [void]$resolvedMaskIds.Add($maskId)
+        }
+    }
+
+    if ($resolvedMaskIds.Count -eq 0) {
+        return $SvgText
+    }
+
+    $mergedCache = @{}
+    $newImageDefs = New-Object System.Text.StringBuilder
+
+    # 1. Replace <g mask="url(#mask-K)"><use xlink:href="#source-N" .../></g> image-mask wrappers
+    $SvgText = [regex]::Replace($SvgText, '<g\b[^>]*\bmask="url\(#([^"]+)\)"[^>]*>\s*(<use\b[^>]*/>)\s*</g>', {
+        param($m)
+        $maskId = $m.Groups[1].Value
+        $useTag = $m.Groups[2].Value
+
+        if ($opacityMasks.ContainsKey($maskId)) {
+            $op = $opacityMasks[$maskId]
+            return "<g opacity=`"$op`">`n$useTag`n</g>"
+        }
+        if (-not $imgMasks.ContainsKey($maskId)) {
+            return $m.Value
+        }
+
+        $useHrefM = [regex]::Match($useTag, '\bxlink:href="#([^"]+)"')
+        if (-not $useHrefM.Success) {
+            return $m.Value
+        }
+        $rgbId = $useHrefM.Groups[1].Value
+        if (-not $images.ContainsKey($rgbId)) {
+            return $m.Value
+        }
+
+        $maskImgId = $imgMasks[$maskId]
+        $cacheKey = "$rgbId|$maskImgId"
+        if (-not $mergedCache.ContainsKey($cacheKey)) {
+            $result = [Pdf2WriteSvgMaskHelper]::MergeImageAndMask($images[$rgbId].B64, $images[$maskImgId].B64)
+            if ($result -eq '' -or $result -eq 'OPAQUE') {
+                $mergedCache[$cacheKey] = $result
+            } else {
+                $newId = "${rgbId}_masked_${maskId}"
+                $wAttr = if ($images[$rgbId].Width) { " width=`"$($images[$rgbId].Width)`"" } else { '' }
+                $hAttr = if ($images[$rgbId].Height) { " height=`"$($images[$rgbId].Height)`"" } else { '' }
+                [void]$newImageDefs.Append("<image id=`"$newId`" x=`"0`" y=`"0`"$wAttr$hAttr xlink:href=`"data:image/png;base64,$result`"/>`n")
+                $mergedCache[$cacheKey] = $newId
+            }
+        }
+
+        $cached = $mergedCache[$cacheKey]
+        if ($cached -eq '') {
+            return ''
+        }
+        if ($cached -eq 'OPAQUE') {
+            return $useTag
+        }
+        return [regex]::Replace($useTag, '\bxlink:href="#[^"]+"', "xlink:href=`"#$cached`"")
+    })
+
+    # 2. Replace any remaining constant-opacity <g ... mask="url(#mask-K)" ...> opening tags
+    if ($opacityMasks.Count -gt 0) {
+        $SvgText = [regex]::Replace($SvgText, '<g\b([^>]*?)\bmask="url\(#([^"]+)\)"([^>]*)>', {
+            param($m)
+            $maskId = $m.Groups[2].Value
+            if ($opacityMasks.ContainsKey($maskId)) {
+                $op = $opacityMasks[$maskId]
+                return "<g$($m.Groups[1].Value)opacity=`"$op`"$($m.Groups[3].Value)>"
+            }
+            return $m.Value
+        })
+    }
+
+    # 3. Strip resolved <mask> definitions
+    $SvgText = [regex]::Replace($SvgText, '<mask\b[^>]*\bid="([^"]+)"[^>]*>[\s\S]*?</mask>\s*', {
+        param($m)
+        if ($resolvedMaskIds.Contains($m.Groups[1].Value)) { return '' }
+        return $m.Value
+    })
+
+    # 4. Insert newly merged RGBA <image> definitions inside </defs>
+    if ($newImageDefs.Length -gt 0) {
+        $defsBlock = $newImageDefs.ToString()
+        $SvgText = [regex]::Replace($SvgText, '</defs>', { param($m) $defsBlock + '</defs>' }, 1)
+    }
+
+    # 5. Drop <image> definitions no longer referenced anywhere by xlink:href="#id"
+    $usedIds = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($rm in [regex]::Matches($SvgText, '\bxlink:href="#([^"]+)"')) {
+        [void]$usedIds.Add($rm.Groups[1].Value)
+    }
+    $SvgText = [regex]::Replace($SvgText, '<image\b[^>]*\bid="([^"]+)"[^>]*/>\s*', {
+        param($m)
+        if (-not $usedIds.Contains($m.Groups[1].Value)) { return '' }
+        return $m.Value
+    })
+
+    return $SvgText
+}
+
 $cwd = (Get-Location).Path
 $inFull = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($cwd, $pdfIn))
 if (-not (Test-Path -LiteralPath $inFull)) {
@@ -178,30 +439,22 @@ try {
             exit 2
         }
 
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         $fs = [System.IO.File]::Create($finalOut)
         try {
             $targetStream = if ($compress) { New-Object System.IO.Compression.GZipStream($fs, [System.IO.Compression.CompressionLevel]::Optimal) } else { $fs }
             try {
                 for ($idx = 0; $idx -lt $pageFiles.Count; $idx++) {
                     $pf = $pageFiles[$idx]
-                    $bytes = [System.IO.File]::ReadAllBytes($pf)
-                    $offset = 0
-                    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
-                        $offset = 3
-                    }
+                    $svgText = [System.IO.File]::ReadAllText($pf, [System.Text.Encoding]::UTF8)
+                    $svgText = Resolve-CairoSvgMasks $svgText
                     # Strip leading <?xml ...?> declaration from pages 2..N so multi-page SVG documents remain well-formed XML
                     if ($idx -gt 0) {
-                        $headLen = [Math]::Min(512, $bytes.Length - $offset)
-                        if ($headLen -gt 0) {
-                            $headStr = [System.Text.Encoding]::UTF8.GetString($bytes, $offset, $headLen)
-                            $m = [regex]::Match($headStr, '^\s*<\?xml\b[^?]*\?>\s*')
-                            if ($m.Success) {
-                                $offset += [System.Text.Encoding]::UTF8.GetByteCount($m.Value)
-                            }
-                        }
+                        $svgText = [regex]::Replace($svgText, '^\s*<\?xml\b[^?]*\?>\s*', '')
                     }
-                    if ($bytes.Length -gt $offset) {
-                        $targetStream.Write($bytes, $offset, $bytes.Length - $offset)
+                    $bytes = $utf8NoBom.GetBytes($svgText)
+                    if ($bytes.Length -gt 0) {
+                        $targetStream.Write($bytes, 0, $bytes.Length)
                     }
                 }
             } finally {

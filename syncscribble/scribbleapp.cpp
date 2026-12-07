@@ -1848,8 +1848,10 @@ bool ScribbleApp::openExternalDoc()
 {
   if(pendingVectorBackground) {
     pendingVectorBackground = false;
-    for(Page* page : activeDoc()->document->pages)
+    for(Page* page : activeDoc()->document->pages) {
       page->contentToRuling();
+      page->ruleNode->addClass("write-no-dup");
+    }
     activeDoc()->repaintAll();
     if(!activeDoc()->saveDocument((IOStream*)NULL, Document::SAVE_FORCE)) {
       messageBox(Error, _("Import PDF"), _("Error saving converted Write document."));
