@@ -332,7 +332,7 @@ void DocumentList::setup(Window* parent, Mode_t mode, const char* exts, bool can
 
   // show/hide buttons depending on mode
   newDocBtn->setVisible(mode == OPEN_DOC);
-  importPdfBtn->setVisible(mode == OPEN_DOC);
+  importPdfBtn->setVisible(PLATFORM_WIN && mode == OPEN_DOC);
   newFolderBtn->setVisible(!chooseOnly);
   helpBtn->setVisible(mode == OPEN_DOC);
   if(whiteboardBtn)

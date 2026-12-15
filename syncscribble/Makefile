@@ -89,7 +89,37 @@ DEFS = PUGIXML_NO_XPATH PUGIXML_NO_EXCEPTIONS
 DEFS += SCRIBBLE_REV_NUMBER="$(GITREV)"
 
 
-ifneq ($(windir),)
+ifneq ($(BUILD_SHARED_LIBRARY),)
+# Android
+# Uses SDL 2.0.9 (branch write-android)
+
+LOCAL_PATH := $(call my-dir)
+SDL_ANDROID_DIR ?= $(LOCAL_PATH)/../SDL
+ifneq ($(shell git -C "$(SDL_ANDROID_DIR)" rev-parse --abbrev-ref HEAD),write-android)
+  $(error Not on write-android branch!)
+endif
+
+include $(CLEAR_VARS)
+
+SOURCES += android/androidhelper.cpp
+
+# SDLActivity is hardcoded to load "libmain.so"
+LOCAL_MODULE := main
+
+ALL_INC := $(INC) $(INCSYS)
+LOCAL_C_INCLUDES := $(addprefix $(LOCAL_PATH)/, $(ALL_INC)) $(SDL_ANDROID_DIR)/include
+
+LOCAL_CFLAGS := $(addprefix -D, $(DEFS))
+LOCAL_CPPFLAGS := -std=c++14 -Wno-unused -Wno-error=format-security
+
+LOCAL_SRC_FILES := $(addprefix $(LOCAL_PATH)/, $(SOURCES))
+LOCAL_SHARED_LIBRARIES := SDL2
+# libandroid needed for ANativeWindow_* fns
+LOCAL_LDLIBS := -lGLESv3 -llog -ljnigraphics -landroid
+
+include $(BUILD_SHARED_LIBRARY)
+
+else ifneq ($(windir),)
 # Windows
 
 SOURCES += \
@@ -225,37 +255,6 @@ else
 endif
 
 include Makefile.ios
-
-else ifneq ($(BUILD_SHARED_LIBRARY),)
-# Android
-# Uses SDL 2.0.9 (branch write-android)
-# ./start_gradle assembleRelease && cp app/build/outputs/apk/release/app-release.apk . && ./resignapk.sh app-release.apk ~/styluslabs.keystore && mv signed_app-release.apk write300.apk
-
-# working dir is android/app apparently
-ifneq ($(shell git -C ../../../SDL rev-parse --abbrev-ref HEAD),write-android)
-  $(error Not on write-android branch!)
-endif
-
-LOCAL_PATH := $(call my-dir)
-include $(CLEAR_VARS)
-
-SOURCES += android/androidhelper.cpp
-
-# SDLActivity is hardcoded to load "libmain.so"
-LOCAL_MODULE := main
-
-ALL_INC := $(INC) $(INCSYS) ../SDL/include
-LOCAL_C_INCLUDES := $(addprefix $(LOCAL_PATH)/, $(ALL_INC))
-
-LOCAL_CFLAGS := $(addprefix -D, $(DEFS))
-LOCAL_CPPFLAGS := -std=c++14 -Wno-unused -Wno-error=format-security
-
-LOCAL_SRC_FILES := $(addprefix $(LOCAL_PATH)/, $(SOURCES))
-LOCAL_SHARED_LIBRARIES := SDL2
-# libandroid needed for ANativeWindow_* fns
-LOCAL_LDLIBS := -lGLESv3 -llog -ljnigraphics -landroid
-
-include $(BUILD_SHARED_LIBRARY)
 
 else ifneq ($(EMSDK),)
 # Emscripten

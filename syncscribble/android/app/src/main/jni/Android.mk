@@ -2,5 +2,11 @@
 
 # Note that symlinking source dirs is a terrible idea which can create a huge mess when trying to open files,
 #  esp. when debugging
-include /home/mwhite/styluslabs/SDL/Android.mk
-include /home/mwhite/styluslabs/syncscribble/Makefile
+WRITE_ROOT := $(call my-dir)/../../../../../..
+ifneq ($(wildcard $(WRITE_ROOT)/syncscribble/android/.sdl-android/Android.mk),)
+  SDL_ANDROID_DIR := $(WRITE_ROOT)/syncscribble/android/.sdl-android
+else
+  SDL_ANDROID_DIR := $(WRITE_ROOT)/SDL
+endif
+include $(SDL_ANDROID_DIR)/Android.mk
+include $(WRITE_ROOT)/syncscribble/Makefile

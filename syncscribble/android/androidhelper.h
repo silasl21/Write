@@ -29,4 +29,5 @@ static const int A_VOL_KEYS = 1004;
 static const int A_GPU_BLACKLIST = 1005;
 static const int A_CLIPBOARD_SERIAL = 1006;
 static const int A_CHECK_PERM = 1007;
+static const int A_HAPTIC_TICK = 1008;
 #endif

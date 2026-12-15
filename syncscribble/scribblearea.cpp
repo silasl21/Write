@@ -8,6 +8,8 @@
 #include "bookmarkview.h"
 #if PLATFORM_WIN
 #include "windows/winhelper.h"
+#elif PLATFORM_ANDROID
+#include "android/androidhelper.h"
 #endif
 
 
@@ -2340,6 +2342,8 @@ bool ScribbleArea::doTimerEvent(Timestamp t)
       if(scribbleDoc->strokeBuilder->shapeRecognize(mSecSinceEpoch())) {
 #if PLATFORM_WIN
         winTriggerPenHapticClick();
+#elif PLATFORM_ANDROID
+        AndroidHelper::doAction(A_HAPTIC_TICK);
 #endif
         scribbleDoc->updateCurrStroke(scribbleDoc->strokeBuilder->getDirty());
         doRefresh();

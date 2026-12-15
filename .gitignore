@@ -56,3 +56,19 @@ dkms.conf
 
 # Other
 .vscode/
+
+# Android build outputs and local config
+syncscribble/android/.gradle/
+syncscribble/android/.cxx/
+syncscribble/android/build/
+syncscribble/android/app/build/
+syncscribble/android/local.properties
+syncscribble/android/keystore.properties
+syncscribble/android/.sdl-android/
+syncscribble/android/gradlew
+syncscribble/android/gradlew.bat
+syncscribble/android/gradle/wrapper/gradle-wrapper.jar
+*.apk
+*.aab
+*.jks
+*.keystore

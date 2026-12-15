@@ -61,6 +61,7 @@ public class MainActivity extends SDLActivity implements View.OnTouchListener, V
   private static final int A_GPU_BLACKLIST = 1005;
   private static final int A_CLIPBOARD_SERIAL = 1006;
   private static final int A_CHECK_PERM = 1007;
+  private static final int A_HAPTIC_TICK = 1008;
 
   private ClipboardManager mClipboardMgr = null;
 
@@ -211,6 +212,17 @@ public class MainActivity extends SDLActivity implements View.OnTouchListener, V
         res += checkSelfPermission(
             Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED ? 1 : 0;
       return res;
+    }
+    else if(actionid == A_HAPTIC_TICK) {
+      try {
+        android.os.Vibrator v = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        if(v != null && v.hasVibrator()) {
+          if(android.os.Build.VERSION.SDK_INT >= 26)
+            v.vibrate(android.os.VibrationEffect.createOneShot(15, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+          else
+            v.vibrate(15);
+        }
+      } catch(Exception e) {}
     }
 
     return 0;

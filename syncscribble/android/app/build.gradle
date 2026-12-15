@@ -1,13 +1,19 @@
 apply plugin: 'com.android.application'
 //apply plugin: 'com.android.library'
 
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystoreProps.load(new FileInputStream(keystorePropsFile))
+}
+
 android {
     compileSdkVersion 30
     namespace 'com.styluslabs.writeqt'
     defaultConfig {
-        applicationId "com.styluslabs.writeqt"
-        versionCode 24
-        versionName "3.0.24"
+        applicationId "com.silasl21.write"
+        versionCode 25
+        versionName "3.1.0"
         // SDK 18 for GLES 3.0 (linking fails for ES3.1 fns for armv7), SDK 21 for GLES 3.1
         minSdkVersion 21
         targetSdkVersion 29
@@ -18,10 +24,19 @@ android {
             }
         }
     }
+    signingConfigs {
+        if (keystorePropsFile.exists()) {
+            release {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
     buildTypes {
         release {
-            // remove this to produced unsigned APK for upload to Google Play (after manually signing)
-            signingConfig signingConfigs.debug
+            signingConfig keystorePropsFile.exists() ? signingConfigs.release : signingConfigs.debug
             // enable this for Google Play APK
             minifyEnabled false
             // to add release specific compiler flags, add cFlags or cppFlags here
